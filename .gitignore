@@ -1,0 +1,14 @@
+# beian-skill 运行时文件
+output/
+logs/
+__pycache__/
+*.pyc
+*.pyo
+*.db
+
+# ICP_query 运行时
+ICP_query/__pycache__/
+ICP_query/routes/__pycache__/
+ICP_query/icp_history.db
+ICP_query/logs/
+ICP_query/*.log
