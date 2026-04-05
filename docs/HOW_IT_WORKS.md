@@ -6,13 +6,13 @@
 ┌─────────────────────────────────────────────────────────────────┐
 │                           用户层                                  │
 │                                                                 │
-│   python3 scripts/beian_query_final.py "天津考试院"            │
+│   python3 scripts/beian_query.py "北京XX考试院"            │
 │                                                                 │
 └─────────────────────────────────────────────────────────────────┘
                                   │
                                   ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│                        调用层 (beian_query_final.py)            │
+│                        调用层 (beian_query.py)            │
 │                                                                 │
 │   1. 加载配置 (config.yml)                                      │
 │   2. 启动/检测ICP服务                                            │
@@ -66,7 +66,7 @@
 ### 2.1 精确查询流程
 
 ```
-用户输入: "天津市教育招生考试院"
+用户输入: "北京XX考试院"
 
 Step 1: 服务检查
 ├── 检查ICP服务是否运行（端口16181）
@@ -74,7 +74,7 @@ Step 1: 服务检查
 └── 等待服务就绪
 
 Step 2: 构造请求
-├── URL: http://localhost:16181/query/web?search=天津市教育招生考试院
+├── URL: http://localhost:16181/query/web?search=北京XX考试院
 ├── 方法: GET
 └── 参数: search(关键词), pageNum, pageSize
 
@@ -87,7 +87,7 @@ Step 3: 服务内部处理 (icpApi.py)
 Step 4: 工信部API调用 (ymicp.py)
 ├── 构造请求体:
 │   {
-│     "unitName": "天津市教育招生考试院",
+│     "unitName": "北京XX考试院",
 │     "serviceType": 1,  // 1=网站,6=APP,7=小程序,8=快应用
 │     "pageNum": 1,
 │     "pageSize": 100
@@ -104,9 +104,9 @@ Step 5: 返回结果
     "total": 4,
     "list": [
       {
-        "domain": "zhaokao.net",
-        "unitName": "天津市教育招生考试院",
-        "serviceLicence": "津ICP备10201494号-1",
+        "domain": "example.com",
+        "unitName": "北京XX考试院",
+        "serviceLicence": "京ICP备XXXXXXXX号-1",
         "natureName": "事业单位"
       },
       ...
@@ -118,15 +118,15 @@ Step 5: 返回结果
 ### 2.2 模糊查询流程
 
 ```
-用户输入: "天津考试院"（工信部API精确查询返回0条）
+用户输入: "北京XX考试院"（工信部API精确查询返回0条）
 
 Step 1: 判断是否需要模糊查询
 ├── 精确查询结果 = 0
 └── 启动模糊查询
 
 Step 2: 名称扩展 (ConfigNameExpander)
-├── 分析输入: "天津考试院"
-│   ├── 包含地名: "天津" ✓
+├── 分析输入: "北京XX考试院"
+│   ├── 包含地名: "北京" ✓
 │   ├── 包含后缀: "考试院" ✓
 │   └── 提取主体: ""（空）
 │
@@ -137,11 +137,11 @@ Step 2: 名称扩展 (ConfigNameExpander)
 │
 └── 生成候选:
     [
-      "天津市教育招生考试院",
-      "天津教育招生考试院",
-      "北京教育招生考试院",
-      "天津市教育考试院",
-      "天津教育考试院",
+      "北京XX考试院",
+      "天津XX教育考试院",
+      "北京教育考试院",
+      "天津市XX考试院",
+      "天津XX考试院",
       ...
     ]
 
@@ -179,10 +179,10 @@ Step 5: 输出结果
 例如：
 | 用户输入 | 实际备案名称 | 能否查到 |
 |---------|--------------|---------|
-| 天津市教育招生考试院 | 天津市教育招生考试院 | ✅ 可以 |
-| 天津考试院 | 天津市教育招生考试院 | ❌ 不可以 |
+| 北京XX考试院 | 北京XX考试院 | ✅ 可以 |
+| 北京XX考试院 | 北京XX考试院 | ❌ 不可以 |
 
-因此需要将"天津考试院"扩展为可能的完整名称，再逐个验证。
+因此需要将"北京XX考试院"扩展为可能的完整名称，再逐个验证。
 
 #### 扩展规则设计
 
@@ -207,26 +207,26 @@ name_expansion:
 #### 扩展算法
 
 ```
-输入: "天津考试院"
+输入: "北京XX考试院"
 
 1. 识别类型
    ├── 包含"考试院" → 类型=exam
-   └── 提取结果: location="天津", suffix="考试院", body=""
+   └── 提取结果: location="北京", suffix="考试院", body=""
 
 2. 生成前缀变体
-   location="天津" → ["天津", "天津市", "天津省"]
+   location="北京" → ["北京", "北京市"]
 
 3. 组合候选
-   for prefix in ["天津", "天津市", "天津省"]:
+   for prefix in ["北京", "北京市"]:
        for suffix in ["教育招生考试院", "教育考试院", "招生考试院", "自学考试办公室"]:
            candidate = prefix + suffix
-           # "天津市教育招生考试院"
-           # "天津教育招生考试院"
+           # "北京XX考试院"
+           # "北京XX教育考试院"
            # ...
 
 4. 验证去重
-   ├── 候选A: "天津市教育招生考试院" → ICP返回4条结果 ✓
-   ├── 候选B: "天津教育招生考试院" → ICP返回0条
+   ├── 候选A: "北京XX考试院" → ICP返回4条结果 ✓
+   ├── 候选B: "北京XX教育考试院" → ICP返回0条
    └── 使用A的结果，B的结果与A重复
 ```
 
@@ -325,7 +325,7 @@ class beian:
             # 被拦截，尝试下一个
         return None  # 全部被拦截
 
-# beian_query_final.py 中的重试机制
+# beian_query.py 中的重试机制
 def query_type_with_retry(keyword, type_id, config):
     max_retries = config.get('max_retries', 3)
     
@@ -359,16 +359,16 @@ def query_type_with_retry(keyword, type_id, config):
 ```python
 # 网站备案返回字段
 {
-    "domain": "zhaokao.net",           # 主域名
-    "unitName": "天津市教育招生考试院",  # 主办单位
+    "domain": "example.com",           # 主域名
+    "unitName": "北京XX考试院",  # 主办单位
     "serviceLicence": "津ICP备xxx号",  # 备案号
     "natureName": "事业单位",          # 单位性质
 }
 
 # APP/小程序/快应用返回字段
 {
-    "serviceName": "天津高考体检",      # 应用名称
-    "unitName": "天津市教育招生考试院",  # 主办单位
+    "serviceName": "XX高考体检",      # 应用名称
+    "unitName": "北京XX考试院",  # 主办单位
     "serviceLicence": "津ICP备xxx号",  # 备案号
     "serviceType": 6,                   # 6=APP, 7=小程序, 8=快应用
 }
@@ -514,7 +514,7 @@ history:
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│ beian_query_final.py (用户入口)                                 │
+│ beian_query.py (用户入口)                                 │
 │                                                                 │
 │ main()                                                          │
 │  ├─ load_config() → 加载config.yml                            │

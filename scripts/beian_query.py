@@ -1,40 +1,48 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-beian-skill ICP备案查询 v3.0
-支持: 网站/APP/小程序/快应用 四种类型
-纯 Python 实现，全架构支持
+beian-skill ICP备案查询 v6.1 (整合org-naming-conventions)
+
+整合组织命名规则到模糊扩展，提高扩展准确性
+
+四段式结构：[行政区划] + [字号] + [行业特点] + [组织形式]
 """
 
 import os
 import sys
 import time
-import json
 import re
 import subprocess
 import socket
 import signal
 import requests
 import urllib.parse
-from typing import Dict, List, Set, Tuple, Optional
+from typing import Dict, List, Set, Any
 from datetime import datetime
 
-# ============== 配置 ==============
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(SCRIPT_DIR)
+sys.path.insert(0, SCRIPT_DIR)
+from rules.naming import expand_by_rules
 ICP_PORT = 16181
 ICP_API = f"http://localhost:{ICP_PORT}"
 ICP_DIR = os.path.join(SKILL_DIR, "ICP_query")
 ICP_ENTRY = os.path.join(ICP_DIR, "icpApi.py")
 OUTPUT_DIR = os.path.join(SKILL_DIR, "output")
 
-QUERY_TIMEOUT = 15
-MAX_RETRIES = 3
-RETRY_INTERVAL = 3
-RATE_LIMIT_WAIT = 30
-MAX_RATE_LIMIT_RETRIES = 5
+# =============================================================================
+# 配置与工具
+# =============================================================================
 
-# ============== 日志 ==============
+def load_config() -> Dict[str, Any]:
+    import yaml
+    config_path = os.path.join(ICP_DIR, "config.yml")
+    try:
+        with open(config_path, 'r', encoding='utf-8') as f:
+            return yaml.safe_load(f)
+    except:
+        return {'name_expansion': {'request_interval': 1.5, 'max_retries': 3}}
+
 def log(msg: str, target: str = "") -> None:
     ts = datetime.now().strftime("%H:%M:%S")
     if target:
@@ -44,55 +52,16 @@ def log(msg: str, target: str = "") -> None:
             f.write(f"[{ts}] {msg}\n")
     print(f"[{ts}] {msg}")
 
-# ============== 端口 & 进程管理 ==============
-def is_port_in_use(port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        return s.connect_ex(('127.0.0.1', port)) == 0
-
-def kill_existing_icp() -> None:
-    """清理已有 icpApi 进程"""
-    try:
-        result = subprocess.run(
-            ['ps', 'aux'], capture_output=True, text=True, timeout=5
-        )
-        for line in result.stdout.splitlines():
-            if 'icpApi.py' in line and 'grep' not in line:
-                parts = line.split()
-                if len(parts) > 1:
-                    try:
-                        pid = int(parts[1])
-                        os.kill(pid, signal.SIGTERM)
-                        log(f"  → 已终止旧进程 PID={pid}")
-                        time.sleep(1)
-                    except (ProcessLookupError, ValueError):
-                        pass
-    except Exception:
-        pass
-
-# ============== 系统检查 ==============
 def check_icp_system() -> bool:
     try:
         r = requests.get(f"{ICP_API}/", timeout=3)
-        if r.status_code == 200:
-            log("✅ ICP备案查询系统运行中")
-            return True
-    except requests.ConnectionError:
-        pass
-    log("⚠️ ICP系统未运行，尝试启动...")
-    return start_icp_system()
+        return r.status_code == 200
+    except:
+        return start_icp_system()
 
 def start_icp_system() -> bool:
     if not os.path.exists(ICP_ENTRY):
-        log(f"❌ 找不到入口文件: {ICP_ENTRY}")
         return False
-
-    # 如果端口被占用，先清理
-    if is_port_in_use(ICP_PORT):
-        log(f"  → 端口 {ICP_PORT} 已被占用，尝试清理...")
-        kill_existing_icp()
-        time.sleep(2)
-
-    # 启动
     try:
         subprocess.Popen(
             [sys.executable, "icpApi.py"],
@@ -101,335 +70,468 @@ def start_icp_system() -> bool:
             stderr=subprocess.DEVNULL,
             start_new_session=True
         )
-    except Exception as e:
-        log(f"❌ 启动失败: {e}")
+    except:
         return False
-
-    # 等待就绪
     for i in range(15):
         time.sleep(1)
         try:
             r = requests.get(f"{ICP_API}/", timeout=3)
             if r.status_code == 200:
-                log(f"✅ ICP系统启动成功 ({i+1}秒)")
                 return True
-        except requests.ConnectionError:
+        except:
             continue
-
-    log("❌ ICP系统启动超时 (15秒)")
     return False
 
-# ============== 查询 ==============
-def query_with_retry(url: str) -> Dict:
-    retries = rate_retries = 0
-    while retries < MAX_RETRIES and rate_retries < MAX_RATE_LIMIT_RETRIES:
-        try:
-            r = requests.get(url, timeout=QUERY_TIMEOUT)
-            d = r.json()
-            if d.get('code') == 429:
-                rate_retries += 1
-                wait = RATE_LIMIT_WAIT * rate_retries
-                log(f"⚠️ 限流，等待{wait}秒...")
-                time.sleep(wait)
-                continue
-            if d.get('code') not in (200, 0):
-                retries += 1
-                time.sleep(RETRY_INTERVAL)
-                continue
-            return d
-        except Exception:
-            retries += 1
-            time.sleep(RETRY_INTERVAL)
-    return {"code": 500, "params": {"total": 0, "list": []}}
+# =============================================================================
+# 查询
+# =============================================================================
 
-def query_all_types(keyword: str) -> Dict[str, List]:
-    types = {'web': '网站', 'app': 'APP', 'mapp': '小程序', 'kapp': '快应用'}
-    results = {t: [] for t in types}
+def query_type(keyword: str, type_id: str) -> List[Dict]:
+    url = f"{ICP_API}/query/{type_id}?search={urllib.parse.quote(keyword)}&pageNum=1&pageSize=100"
+    try:
+        r = requests.get(url, timeout=30)
+        data = r.json()
+        if data.get('code') == 200:
+            return data.get('params', {}).get('list', [])
+    except:
+        pass
+    return []
 
-    for t, name in types.items():
-        url = f"{ICP_API}/query/{t}?search={urllib.parse.quote(keyword)}&pageNum=1&pageSize=100"
-        log(f"▶ 查询{name}: {keyword}")
-        d = query_with_retry(url)
-        results[t] = d.get('params', {}).get('list', [])
-        log(f"  → {name}: {len(results[t])}条")
-
+def query_all(keyword: str, config: Dict) -> Dict[str, List]:
+    types = [('web', '网站'), ('app', 'APP'), ('mapp', '小程序'), ('kapp', '快应用')]
+    results = {t: [] for t, _ in types}
+    interval = config.get('name_expansion', {}).get('request_interval', 1.5)
+    
+    for type_id, type_name in types:
+        items = query_type(keyword, type_id)
+        results[type_id] = items
+        log(f"▶ {type_name}: {keyword} → {len(items)}条")
+        time.sleep(interval)
+    
     return results
 
-# ============== 验证工具 ==============
-def is_valid_domain(s: str) -> bool:
-    return bool(re.match(r'^[a-zA-Z0-9][-a-zA-Z0-9]*(\.[a-zA-Z0-9][-a-zA-Z0-9]*)+$', s))
-
-def normalize_beian(s: str) -> str:
-    return re.sub(r'号-\d+$', '号', s) if s else ""
-
-# ============== 搜索引擎 ==============
-USER_AGENTS = [
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/119.0.0.0 Safari/537.36',
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0',
-]
-
-def get_headers():
-    import random
-    return {
-        'User-Agent': random.choice(USER_AGENTS),
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-        'Accept-Encoding': 'gzip, deflate, br',
-        'Connection': 'keep-alive',
-    }
-
-def search_domains(keyword: str) -> Tuple[str, str]:
-    import random
-
-    def is_blocked(text):
-        blocked = ['安全验证', 'captcha', '验证', 'security', 'block', '访问受限', '请稍后', 'too many requests']
-        return any(x in text.lower() for x in blocked)
-
-    def is_valid(text):
-        return any(x in text for x in ['搜索结果', 'results', '找到', '约', '条', '百度快照'])
-
-    def extract_domains(text):
-        pattern = r'https?://([a-zA-Z0-9][-a-zA-Z0-9]*\.(?:com|cn|net|org|gov\.cn|edu\.cn)(?:/[^\s"\'<>)]+)?)'
-        return re.findall(pattern, text, re.IGNORECASE)
-
-    search_engines = [
-        ('Bing', 'https://www.bing.com/search?q={q}&gl=cn&hl=zh-cn'),
-        ('百度', 'https://www.baidu.com/s?wd={q}&rn=20'),
-        ('360', 'https://www.so.com/s?q={q}&src=srp_home'),
-        ('搜狗', 'https://www.sogou.com/web?query={q}'),
-        ('神马', 'https://m.sm.cn/s?q={q}'),
-        ('头条', 'https://so.toutiao.com/search?keyword={q}'),
-        ('有道', 'https://www.youdao.com/search?q={q}'),
-    ]
-
-    for engine_name, url_template in search_engines:
-        try:
-            search_url = url_template.format(q=urllib.parse.quote(keyword))
-            log(f"  → 尝试{engine_name}搜索...")
-            time.sleep(random.uniform(1, 3))
-            r = requests.get(search_url, headers=get_headers(), timeout=20)
-
-            if r.status_code != 200:
-                continue
-            text = r.text
-
-            if is_blocked(text):
-                log(f"  → {engine_name}触发安全验证")
-                continue
-
-            if not is_valid(text):
-                continue
-
-            domains = extract_domains(text)
-            for d in domains:
-                if keyword.replace(' ', '') in d or len(d) > 6:
-                    log(f"  → {engine_name}发现域名: {d}")
-                    return d, ""
-
-        except Exception:
-            continue
-
-    log("  → 所有搜索引擎均失败")
-    return "", ""
-
-# ============== 模糊查询 ==============
-def fuzzy_query(keyword: str) -> Dict:
+def fuzzy_query(keyword: str, config: Dict) -> Dict:
     log(f"▶ 模糊查询: {keyword}")
+    
+    candidates = expand_by_rules(keyword)
+    log(f"  → 扩展: {candidates[:5]}...")
+    
     all_items = []
-    confirmed = {'domains': set(), 'beians': set(), 'names': set()}
-
-    # 第1步：多引擎搜索
-    log("  → 第1步：多引擎搜索...")
-    domain, name = search_domains(keyword)
-    if domain:
-        confirmed['domains'].add(domain)
-    if name:
-        confirmed['names'].add(name)
-    time.sleep(2)
-
-    # 第2步：搜索结果反查ICP
-    if domain or name:
-        log("  → 第2步：搜索结果反查...")
-        search_kw = name if name else domain
-        r = query_all_types(search_kw)
-        for items in r.values():
-            all_items.extend(items)
-        for item in r.get('web', []):
-            if item.get('domain'):
-                confirmed['domains'].add(item['domain'])
-            if item.get('serviceLicence'):
-                confirmed['beians'].add(item['serviceLicence'])
-            if item.get('unitName'):
-                confirmed['names'].add(item['unitName'])
-        time.sleep(3)
-
-    # 第3步：域名反查
-    for d in list(confirmed['domains'])[:5]:
-        log(f"  → 第3步：域名反查 {d}")
-        r = query_all_types(d)
-        for items in r.values():
-            all_items.extend(items)
-        for item in r.get('web', []):
-            if item.get('serviceLicence'):
-                confirmed['beians'].add(item['serviceLicence'])
-            if item.get('unitName'):
-                confirmed['names'].add(item['unitName'])
-        time.sleep(3)
-
-    # 第4步：备案号反查
-    for b in list(confirmed['beians'])[:3]:
-        log(f"  → 第4步：备案号反查 {b}")
-        r = query_all_types(normalize_beian(b))
-        for items in r.values():
+    found = set()
+    success = 0
+    interval = config.get('name_expansion', {}).get('request_interval', 1.5)
+    
+    for cand in candidates[:15]:
+        if cand in found:
+            continue
+        
+        hit = False
+        for type_id, type_name in [('web', '网站'), ('app', 'APP'), ('mapp', '小程序'), ('kapp', '快应用')]:
+            items = query_type(cand, type_id)
             if items:
+                log(f"  → {cand}/{type_name}: {len(items)}条")
+                for item in items:
+                    item['_from'] = cand
                 all_items.extend(items)
-        time.sleep(3)
+                found.add(cand)
+                hit = True
+        
+        time.sleep(interval)
+        if hit:
+            success += 1
+    
+    # 去重
+    seen = set()
+    deduped = []
+    for item in all_items:
+        key = f"{item.get('domain', '')}|{item.get('serviceLicence', '')}|{item.get('serviceName', '')}"
+        if key and key not in seen:
+            seen.add(key)
+            deduped.append(item)
+    
+    result = {'web': [], 'app': [], 'mapp': [], 'kapp': []}
+    for item in deduped:
+        if item.get('domain'):
+            result['web'].append(item)
+        elif item.get('serviceType') == 6:
+            result['app'].append(item)
+        elif item.get('serviceType') == 7:
+            result['mapp'].append(item)
+        elif item.get('serviceType') == 8:
+            result['kapp'].append(item)
+    
+    total = sum(len(v) for v in result.values())
+    log(f"  → 共{total}条")
+    return result
 
-    # 第5步：名称复核
-    for n in list(confirmed['names'])[:3]:
-        log(f"  → 第5步：名称复核 {n}")
-        r = query_all_types(n)
-        for items in r.values():
-            all_items.extend(items)
-        time.sleep(3)
+# =============================================================================
+# 输出
+# =============================================================================
 
-    log(f"  → 模糊查询完成，共{len(all_items)}条记录")
-    return {'web': all_items, 'app': [], 'mapp': [], 'kapp': []}
-
-# ============== 去重 ==============
-def deduplicate(results: Dict) -> Dict:
-    deduped = {t: [] for t in ['web', 'app', 'mapp', 'kapp']}
-    for t in ['web', 'app', 'mapp', 'kapp']:
-        seen: Set[str] = set()
-        for item in results.get(t, []):
-            key = item.get('domain', '') or item.get('serviceName', '')
-            beian = normalize_beian(item.get('serviceLicence', ''))
-            combo = f"{beian}_{key}" if beian else key
-            if key and key not in seen and combo not in seen:
-                seen.add(key)
-                seen.add(combo)
-                deduped[t].append(item)
-        log(f"  → 去重 {t}: {len(results.get(t, []))} → {len(deduped[t])}条")
-    return deduped
-
-# ============== Excel输出 ==============
-def output_excel(target: str, results: Dict) -> str:
+def to_excel(target: str, results: Dict) -> str:
     try:
         from openpyxl import Workbook
-    except ImportError:
-        log("❌ openpyxl 未安装，请执行: pip3 install openpyxl")
+    except:
         return ""
-
+    
     out_dir = os.path.join(OUTPUT_DIR, target)
     os.makedirs(out_dir, exist_ok=True)
     fpath = os.path.join(out_dir, f"{target}单位信息收集.xlsx")
-
+    
     wb = Workbook()
     ws = wb.active
     ws.title = "备案查询"
-
-    headers = ["序号", "主域", "主办单位", "备案号", "单位性质",
-               "小程序", "小程序主办", "小程序备案",
-               "APP", "APP主办", "APP备案",
-               "快应用", "快应用主办", "快应用备案", "来源"]
-    ws.append(headers)
-
-    deduped = deduplicate(results)
-    row = 1
-
-    for item in deduped.get('web', []):
+    ws.append(["序号", "主域", "主办单位", "备案号", "单位性质", "小程序", "APP", "快应用", "来源"])
+    
+    row = 0
+    for item in results.get('web', []):
         row += 1
-        ws.append([row - 1, item.get('domain', ''), item.get('unitName', ''),
-                   item.get('serviceLicence', ''), item.get('natureName', ''),
-                   '', '', '', '', '', '', '', '', '', 'ICP备案查询系统'])
-
-    for item in deduped.get('mapp', []):
+        ws.append([row, item.get('domain', ''), item.get('unitName', ''),
+                   item.get('serviceLicence', ''), item.get('natureName', ''), '', '', '', 'ICP查询'])
+    
+    for item in results.get('app', []):
         row += 1
-        ws.append([row - 1, '', '', '', '',
-                   item.get('serviceName', ''), item.get('unitName', ''), item.get('serviceLicence', ''),
-                   '', '', '', '', '', '', 'ICP备案查询系统'])
-
-    for item in deduped.get('app', []):
+        ws.append([row, '', item.get('unitName', ''), item.get('serviceLicence', ''), '',
+                   '', item.get('serviceName', ''), '', 'ICP查询'])
+    
+    for item in results.get('mapp', []):
         row += 1
-        ws.append([row - 1, '', '', '', '',
-                   '', '', '',
-                   item.get('serviceName', ''), item.get('unitName', ''), item.get('serviceLicence', ''),
-                   '', '', '', 'ICP备案查询系统'])
-
-    for item in deduped.get('kapp', []):
-        row += 1
-        ws.append([row - 1, '', '', '', '',
-                   '', '', '', '', '', '',
-                   item.get('serviceName', ''), item.get('unitName', ''), item.get('serviceLicence', ''),
-                   'ICP备案查询系统'])
-
+        ws.append([row, '', item.get('unitName', ''), item.get('serviceLicence', ''), '',
+                   item.get('serviceName', ''), '', '', 'ICP查询'])
+    
     wb.save(fpath)
-    log(f"✅ Excel: {fpath}")
     return fpath
 
-# ============== 域名导出 ==============
 def export_domains(target: str, results: Dict) -> List[str]:
-    domains = [item['domain'] for item in results.get('web', [])
-               if item.get('domain') and is_valid_domain(item['domain'])]
-
+    domains = []
+    for item in results.get('web', []):
+        d = item.get('domain', '')
+        if d and re.match(r'^[a-zA-Z0-9][-a-zA-Z0-9]*(\.[a-zA-Z0-9][-a-zA-Z0-9]*)+$', d):
+            domains.append(d)
+    
     out_dir = os.path.join(OUTPUT_DIR, target)
     os.makedirs(out_dir, exist_ok=True)
-    fpath = os.path.join(out_dir, "domains.txt")
-
-    with open(fpath, 'w', encoding='utf-8') as f:
+    with open(os.path.join(out_dir, "domains.txt"), 'w', encoding='utf-8') as f:
         f.write('\n'.join(domains))
-
-    log(f"📤 主域列表: {fpath} ({len(domains)}个)")
+    
     return domains
 
-# ============== 主函数 ==============
+# =============================================================================
+# 搜索引擎辅助
+# =============================================================================
+
+# =============================================================================
+# 搜索引擎配置
+# =============================================================================
+
+SEARCH_ENGINES = {
+    "搜狗": {
+        "url": "https://www.sogou.com/web?query={}&count=10",
+        "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+    },
+    "百度": {
+        "url": "https://www.baidu.com/s?wd={}&rn=10",
+        "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    },
+    "Bing": {
+        "url": "https://cn.bing.com/search?q={}&count=10",
+        "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0"
+    },
+    "360": {
+        "url": "https://www.so.com/s?q={}&count=10",
+        "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    },
+    "神马": {
+        "url": "https://m.sm.cn/s?q={}&from=searchall",
+        "ua": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+    },
+    "微信搜": {
+        "url": "https://weixin.sogou.com/weixin?type=2&query={}",
+        "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+    },
+    "Google": {
+        "url": "https://www.google.com/search?q={}&hl=zh-CN",
+        "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    },
+    "头条搜索": {
+        "url": "https://so.toutiao.com/search?keyword={}",
+        "ua": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+    },
+}
+
+SEARCH_BLOCKED = ['安全验证', '验证码', 'captcha', '请完成下方验证', '验证异常']
+
+
+# =============================================================================
+# 搜索引擎辅助
+# =============================================================================
+
+def search_multi_engines(keyword: str) -> Dict[str, Any]:
+    """
+    多引擎搜索，返回候选名称、域名、备案号
+
+    Returns:
+        {
+            'names': [...],      # 候选单位名称
+            'domains': [...],     # 找到的域名
+            'beian_nos': [...],  # 找到的备案号
+        }
+    """
+    result = {
+        'names': set(),
+        'domains': set(),
+        'beian_nos': set(),
+    }
+
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        log("⚠️ 未安装playwright，执行: pip install playwright")
+        return result
+
+    search_queries = [
+        f"{keyword} ICP备案",
+        f"{keyword} 主办单位",
+        f"{keyword} 官网",
+        f"{keyword} 网站备案",
+        f"{keyword} 域名",
+    ]
+
+    for engine_name, engine_config in SEARCH_ENGINES.items():
+        for query in search_queries[:2]:
+            try:
+                with sync_playwright() as p:
+                    browser = p.chromium.launch(headless=True)
+                    page = browser.new_page(user_agent=engine_config['ua'])
+                    url = engine_config['url'].format(urllib.parse.quote(query))
+                    page.goto(url, timeout=20000)
+                    page.wait_for_load_state('networkidle', timeout=15000)
+                    text = page.inner_text('body')
+                    html = page.content()
+                    browser.close()
+
+                if not text or len(text) < 100:
+                    continue
+
+                if any(blocked in text for blocked in SEARCH_BLOCKED):
+                    log(f"  ⚠️ [{engine_name}] 被拦截")
+                    continue
+
+                log(f"  ✅ [{engine_name}] {len(text)}字符")
+
+                # 提取主办单位名称
+                name_patterns = [
+                    r'主办单位[:：]([^\n]{2,30})',
+                    r'单位名称[:：]([^\n]{2,30})',
+                ]
+                for pattern in name_patterns:
+                    matches = re.findall(pattern, text)
+                    for m in matches:
+                        m = re.split(r'[\s联系方式地址电话邮编\.]', m)[0].strip()
+                        if 4 <= len(m) <= 30 and re.match(r'^[\u4e00-\u9fa5]+$', m):
+                            if keyword not in m:
+                                result['names'].add(m)
+
+                # 提取域名
+                domain_patterns = [
+                    r'([a-zA-Z0-9][-a-zA-Z0-9]*\.[a-zA-Z0-9][-a-zA-Z0-9]*(?:\.[a-zA-Z0-9][-a-zA-Z0-9]*)+)',
+                    r'(?:http[s]?://)?([a-zA-Z0-9][-a-zA-Z0-9]*\.[a-zA-Z]+(?:\.[a-zA-Z]{2,})?)',
+                ]
+                for pattern in domain_patterns:
+                    matches = re.findall(pattern, html)
+                    for m in matches[:10]:
+                        if re.match(r'^[a-zA-Z0-9][-a-zA-Z0-9]*(\.[a-zA-Z0-9][-a-zA-Z0-9]*)+$', m):
+                            if keyword not in m and '.' in m and len(m) > 4:
+                                result['domains'].add(m)
+
+                # 提取备案号
+                beian_patterns = [
+                    r'((?:[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂粤晋蒙陕吉贵川青藏琼宁][A-Z0-9]{2,20}ICP备\d{5,15}(?:号|-?\d)?))',
+                    r'(ICP备\d{5,15}(?:号|-?\d)?)',
+                ]
+                for pattern in beian_patterns:
+                    matches = re.findall(pattern, text)
+                    for m in matches[:10]:
+                        if len(m) >= 6 and '公安网' not in m:
+                            result['beian_nos'].add(m)
+
+            except Exception as e:
+                continue
+
+    result['names'] = sorted(result['names'], key=len, reverse=True)[:15]
+    result['domains'] = sorted(result['domains'], key=len, reverse=True)[:10]
+    result['beian_nos'] = sorted(result['beian_nos'], key=len, reverse=True)[:10]
+
+    return result
+
+
+def search_official_name(keyword: str) -> List[str]:
+    """兼容旧接口"""
+    search_result = search_multi_engines(keyword)
+    return list(search_result['names'])
+
+# =============================================================================
+# 模糊查询 (名称发现流程)
+# =============================================================================
+
+def fuzzy_query(keyword: str, config: Dict) -> Dict:
+    """
+    模糊查询 - 名称发现流程
+
+    流程:
+    1. 多引擎搜索 → 搜狗/百度/Bing/360/神马/Google等
+       - 搜索用户输入的单位名称
+       - 访问官网找到备案号、主域
+       - 提取主办单位名称
+    2. ICP本地查询 → 用找到的名称/域名/备案号查询
+    3. 规则库扩展 → 如果都没结果
+    4. 名称复核 → 最终确认
+    """
+    log(f"▶ 模糊查询: {keyword}")
+    interval = config.get('name_expansion', {}).get('request_interval', 1.5)
+
+    # ========== 步骤1: 多引擎搜索 ==========
+    log("  [1/4] 多引擎搜索...")
+    search_result = search_multi_engines(keyword)
+
+    names = search_result['names']
+    domains = search_result['domains']
+    beian_nos = search_result['beian_nos']
+
+    log(f"  → 名称: {len(names)}个, 域名: {len(domains)}个, 备案号: {len(beian_nos)}个")
+
+    # ========== 步骤2: ICP本地查询 ==========
+    log("  [2/4] ICP本地查询...")
+
+    all_candidates = list(names)
+    all_candidates.extend(domains)
+    all_candidates.extend(beian_nos)
+
+    if all_candidates:
+        log(f"  → 共{len(all_candidates)}个候选待查...")
+        results = query_candidates(all_candidates, interval)
+        if sum(len(v) for v in results.values()) > 0:
+            log(f"  ✅ ICP查询命中 {sum(len(v) for v in results.values())} 条")
+            return results
+
+    # ========== 步骤3: 规则库扩展 ==========
+    log("  [3/4] 规则库扩展...")
+    rule_candidates = expand_by_rules(keyword)
+    if rule_candidates:
+        log(f"  → 规则扩展: {rule_candidates[:3]}...")
+        results = query_candidates(rule_candidates, interval)
+        if sum(len(v) for v in results.values()) > 0:
+            log(f"  ✅ 规则库查询命中 {sum(len(v) for v in results.values())} 条")
+            return results
+
+    # ========== 步骤4: 名称复核 ==========
+    log("  [4/4] 名称复核...")
+    final_candidates = list(set(names + rule_candidates))
+    if final_candidates:
+        results = query_candidates(final_candidates, interval)
+        return results
+
+    return {'web': [], 'app': [], 'mapp': [], 'kapp': []}
+
+
+def query_candidates(candidates: List[str], interval: float) -> Dict:
+    """查询候选名称列表"""
+    all_items = []
+    for cand in candidates[:10]:
+        for type_id, type_name in [('web', '网站'), ('app', 'APP'), ('mapp', '小程序'), ('kapp', '快应用')]:
+            items = query_type(cand, type_id)
+            if items:
+                log(f"  → {cand}/{type_name}: {len(items)}条")
+                for item in items:
+                    item['_from'] = cand
+                all_items.extend(items)
+        time.sleep(interval)
+
+    if not all_items:
+        return {'web': [], 'app': [], 'mapp': [], 'kapp': []}
+
+    seen = set()
+    deduped = []
+    for item in all_items:
+        key = f"{item.get('domain', '')}|{item.get('serviceLicence', '')}|{item.get('serviceName', '')}"
+        if key and key not in seen:
+            seen.add(key)
+            deduped.append(item)
+
+    result = {'web': [], 'app': [], 'mapp': [], 'kapp': []}
+    for item in deduped:
+        if item.get('domain'):
+            result['web'].append(item)
+        elif item.get('serviceType') == 6:
+            result['app'].append(item)
+        elif item.get('serviceType') == 7:
+            result['mapp'].append(item)
+        elif item.get('serviceType') == 8:
+            result['kapp'].append(item)
+
+    return result
+
+# =============================================================================
+# 主入口
+# =============================================================================
+
+def show_help():
+    print(f"""
+用法:
+  python3 scripts/beian_query.py <关键词>
+  python3 scripts/beian_query.py --help | -h
+
+示例:
+  python3 scripts/beian_query.py "北京XX科技有限公司"
+  python3 scripts/beian_query.py "example.com"
+  python3 scripts/beian_query.py "XX考试院"
+
+支持:
+  - 企业全称/简称/域名/备案号
+  - 自动模糊扩展
+  - 四类备案查询
+""")
+
 def main(keyword: str) -> int:
-    """返回 0=成功, 1=失败"""
-    print(f"\n{'=' * 60}")
-    print(f"📋 ICP备案查询 - {keyword}")
-    print(f"{'=' * 60}")
-
+    if keyword in ('-h', '--help'):
+        show_help()
+        return 0
+    
+    print(f"\n{'='*50}\n📋 ICP备案查询 - {keyword}\n{'='*50}")
+    
+    config = load_config()
+    
     if not check_icp_system():
-        print(f"\n{'=' * 60}")
-        print("❌ ICP系统启动失败，请检查:")
-        print(f"   1. cd {ICP_DIR} && python3 icpApi.py")
-        print(f"   2. 检查日志: {os.path.join(SKILL_DIR, 'logs', 'icp_server.log')}")
-        print(f"{'=' * 60}")
+        print("\n❌ ICP服务启动失败")
         return 1
-
-    results = query_all_types(keyword)
+    
+    results = query_all(keyword, config)
     total = sum(len(v) for v in results.values())
-
+    
     if total == 0:
-        log("⚠️ 精确查询无结果，启动模糊查询")
-        results = fuzzy_query(keyword)
-
-    excel_file = output_excel(keyword, results)
-    domains = export_domains(keyword, results)
-
-    print(f"\n{'=' * 60}")
-    if excel_file:
-        print(f"✅ 完成!")
-        print(f"   Excel:  {excel_file}")
-        print(f"   主域:   {len(domains)}个")
+        log("⚠️ 精确无果，启动模糊查询")
+        results = fuzzy_query(keyword, config)
+        fuzzy_total = sum(len(v) for v in results.values())
+        if fuzzy_total > 0:
+            log(f"✅ 模糊查询找到 {fuzzy_total} 条")
     else:
-        print(f"⚠️ 查询完成但 Excel 输出失败")
-        print(f"   主域: {len(domains)}个")
-    print(f"{'=' * 60}\n")
+        log(f"✅ 精确查询 {total} 条")
+    
+    excel = to_excel(keyword, results)
+    domains = export_domains(keyword, results)
+    
+    print(f"\n{'='*50}")
+    print(f"✅ 完成! Excel: {excel}" if excel else "⚠️ Excel失败")
+    print(f"   域名: {len(domains)}个")
+    print(f"{'='*50}\n")
     return 0
 
 if __name__ == "__main__":
+    if len(sys.argv) == 1 or sys.argv[1] in ('-h', '--help'):
+        show_help()
+        sys.exit(0)
     try:
-        if len(sys.argv) > 1:
-            keyword = sys.argv[1]
-        else:
-            keyword = input("请输入目标名称: ").strip()
-            if not keyword:
-                print("未输入目标，退出")
-                sys.exit(1)
-        sys.exit(main(keyword))
+        kw = sys.argv[1]
+        sys.exit(main(kw))
     except KeyboardInterrupt:
-        print("\n用户中断")
         sys.exit(130)

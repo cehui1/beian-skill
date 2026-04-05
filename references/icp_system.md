@@ -44,11 +44,11 @@ cd ICP_query && python3 icpApi.py
     "pageSize": 40,
     "list": [
       {
-        "domain": "baidu.com",
-        "unitName": "北京百度网讯科技有限公司",
-        "serviceLicence": "京ICP证030173号-1",
+        "domain": "example.com",
+        "unitName": "北京XX科技有限公司",
+        "serviceLicence": "京ICP备XXXXXXXX号-1",
         "natureName": "企业",
-        "mainLicence": "京ICP证030173号",
+        "mainLicence": "京ICP备XXXXXXXX号",
         "serviceName": "服务名称",
         "version": "版本号",
         "blackListLevel": 2

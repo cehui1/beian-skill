@@ -45,7 +45,7 @@ class IPv6AddressPool:
             logger.warning("=" * 80)
             logger.warning("⚠️  检测到系统中存在永久有效的IPv6地址（valid_lft forever）")
             logger.warning(f"⚠️  地址: {sample_addr}")
-            logger.warning("⚠️  这通常说明您正在使用云服务器环境（如阿里云、腾讯云等）")
+            logger.warning("⚠️  这通常说明您正在使用云服务器环境（如阿里云、AWS等）")
             logger.warning("⚠️  在云服务器环境中，新增的IPv6地址可能需要通过云服务商控制台配置才能使用")
             logger.warning("⚠️  如果遇到新增IPv6地址无法访问外网的情况，请联系您的云服务提供商")
             logger.warning("⚠️  或在云服务商控制台中为您的实例分配和绑定IPv6地址段")

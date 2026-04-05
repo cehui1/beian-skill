@@ -712,9 +712,9 @@ if __name__ == "__main__":
         try:
             # 官方单页查询pageSize最大支持26
             # 页面索引pageNum从1开始,第一页可以不写
-            data = await a.ymWeb("深圳市腾讯计算机系统有限公司")
+            data = await a.ymWeb("北京XX科技有限公司")
             print(f"查询结果：\n{data}")
-            data = await a.ymApp("深圳市腾讯计算机系统有限公司")
+            data = await a.ymApp("北京XX科技有限公司")
             print(f"查询结果：\n{data}")
         finally:
             await a.cleanup()  # 确保资源清理

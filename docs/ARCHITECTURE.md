@@ -31,7 +31,7 @@
 ┌─────────────────────────────────────────────────────────────────┐
 │                        用户层 (User Layer)                      │
 │                                                                 │
-│   python3 scripts/beian_query_final.py "关键词"                   │
+│   python3 scripts/beian_query.py "关键词"                   │
 │                                                                 │
 └─────────────────────────────┬───────────────────────────────────┘
                               │
@@ -39,7 +39,7 @@
 ┌─────────────────────────────────────────────────────────────────┐
 │                      调用层 (Invocation Layer)                    │
 │                                                                 │
-│   beian_query_final.py                                           │
+│   beian_query.py                                           │
 │   ├── main()                  # 入口函数                         │
 │   ├── load_config()           # 配置加载                         │
 │   ├── check_icp_system()     # 服务检查                         │
@@ -52,8 +52,8 @@
 │   ┌─────────────────────────────────────────────────────────┐   │
 │   │           ConfigNameExpander (名称扩展器)                │   │
 │   │                                                          │   │
-│   │   输入: "天津考试院"                                    │   │
-│   │   输出: ["天津市教育招生考试院", "天津教育招生考试院", ...] │   │
+│   │   输入: "北京考试院"                                    │   │
+│   │   输出: ["北京XX考试院", "天津XX教育考试院", ...] │   │
 │   │                                                          │   │
 │   │   规则来源: config.yml                                  │   │
 │   └─────────────────────────────────────────────────────────┘   │
@@ -118,7 +118,7 @@
 
 ### 2.1 调用层模块
 
-#### 2.1.1 beian_query_final.py
+#### 2.1.1 beian_query.py
 
 **职责:** 用户入口，编排查询流程
 
@@ -252,7 +252,7 @@ class beian:
 ### 3.1 查询数据流
 
 ```
-用户输入: "天津考试院"
+用户输入: "北京考试院"
          │
          ▼
 ┌─────────────────┐
@@ -261,7 +261,7 @@ class beian:
 │                 │
 │ fuzzy_query()   │
 │   │             │
-│   ├── expand()  │ 扩展: ["天津市教育招生考试院", ...]
+│   ├── expand()  │ 扩展: ["北京XX考试院", ...]
 │   │             │
 │   └── for each │ 逐个验证
 │         candidate│
@@ -448,14 +448,14 @@ beian-skill
 
 ```python
 # domains.txt格式
-zhaokao.net
+example.com
 ksyj.cn
-zhaokaonet.cn
+demo.cn
 
 # Excel格式
 Row: {
-    "domain": "zhaokao.net",
-    "unitName": "天津市教育招生考试院",
+    "domain": "example.com",
+    "unitName": "北京XX考试院",
     "serviceLicence": "津ICP备10201494号-1",
     "natureName": "事业单位",
     "_source": "ICP备案查询"
@@ -505,7 +505,7 @@ def query_with_fallback(keyword):
 │ 服务器                   │
 │                          │
 │ ┌─────────────────────┐ │
-│ │ beian_query_final.py │ │ ← 调用层
+│ │ beian_query.py │ │ ← 调用层
 │ └──────────┬──────────┘ │
 │            │             │
 │ ┌──────────▼──────────┐ │

@@ -38,8 +38,8 @@
 
 ```
 Step 1: 检查关键词是否正确
-├── 正确的完整名称: "天津市教育招生考试院"
-├── 错误的简写: "天津考试院" (需模糊查询)
+├── 正确的完整名称: "北京XX考试院"
+├── 错误的简写: "北京XX考试院" (需模糊查询)
 └── 检查是否有错别字
 
 Step 2: 尝试直接查询工信部官网
@@ -57,7 +57,7 @@ Step 3: 检查查询类型
 
 | 问题 | 解决方案 |
 |------|----------|
-| 关键词太短 | 尝试"天津考试院"→"天津市教育招生考试院" |
+| 关键词太短 | 尝试"北京XX考试院"→"北京XX考试院" |
 | 关键词有错别字 | 修正后重新查询 |
 | 工信部无数据 | 确认该单位确实有备案 |
 
@@ -65,7 +65,7 @@ Step 3: 检查查询类型
 
 **症状:**
 ```
-关键词"天津考试院"扩展后验证都返回0条
+关键词"北京XX考试院"扩展后验证都返回0条
 ```
 
 **排查步骤:**
@@ -77,7 +77,7 @@ Step 1: 查看扩展日志
 └── 确认扩展出了哪些候选
 
 Step 2: 手动验证扩展
-├── 扩展结果: ["天津市教育招生考试院", "天津教育招生考试院", ...]
+├── 扩展结果: ["北京XX考试院", "天津XX教育考试院", ...]
 └── 逐个在工信部官网验证
 
 Step 3: 检查扩展规则
@@ -93,14 +93,14 @@ Step 3: 检查扩展规则
 python3 -c "
 import sys
 sys.path.insert(0, 'scripts')
-from beian_query_final import ConfigNameExpander, load_config
+from beian_query import ConfigNameExpander, load_config
 config = load_config()
-e = ConfigNameExpander('天津考试院', config)
+e = ConfigNameExpander('北京XX考试院', config)
 print(e.expand())
 "
 
 # 2. 手动验证某个扩展
-curl "http://localhost:16181/query/web?search=天津市教育招生考试院&pageNum=1&pageSize=10"
+curl "http://localhost:16181/query/web?search=北京XX考试院&pageNum=1&pageSize=10"
 
 # 3. 如扩展规则缺失，手动添加
 # 编辑 ICP_query/config.yml

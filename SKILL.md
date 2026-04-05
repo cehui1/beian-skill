@@ -2,17 +2,17 @@
 name: beian-skill
 description: 对目标进行ICP备案查询，支持网站/APP/小程序/快应用四种类型。当用户要求"备案查询"、"查询ICP备案"、"beian"、"查备案"时触发。
 metadata:
-  version: "6.0"
+  version: "6.1"
   author: "Claw"
   tags: ["ICP", "备案", "域名", "测绘", "信息收集"]
   openclaw:
     emoji: "📋"
     requires:
       bins: ["python3"]
-      pip: ["aiohttp", "aiohttp-jinja2", "jinja2", "cachetools", "numpy", "Pillow", "PyYAML", "ujson", "requests", "openpyxl"]
+      pip: ["aiohttp>=3.8.0", "aiohttp-jinja2>=0.15.0", "jinja2>=3.0.0", "cachetools>=5.0.0", "numpy>=1.21.0", "Pillow>=9.0.0", "PyYAML>=6.0", "ujson>=5.0.0", "requests>=2.27.0", "openpyxl>=3.0.0"]
 ---
 
-# beian-skill — ICP备案查询 v6.0
+# beian-skill — ICP备案查询 v6.1
 
 > 纯 Python 实现 · 零编译 · 全架构支持 · 开箱即用
 
@@ -22,10 +22,9 @@ metadata:
 # 1. 安装依赖
 cd beian-skill && bash setup.sh
 
-# 2. 单目标查询
-python3 scripts/beian_query_final.py "天津市教育招生考试院"
-python3 scripts/beian_query_final.py "天津考试院"
-python3 scripts/beian_query_final.py "baidu.com"
+# 2. 单目标查询（推荐）
+python3 scripts/beian_query.py "北京XX科技有限公司"
+python3 scripts/beian_query.py "example.com"
 
 # 3. 批量查询
 python3 scripts/beian_batch_query.py targets.txt
@@ -36,11 +35,11 @@ python3 scripts/beian_batch_query.py "目标1" "目标2" "目标3"
 
 | 输入格式 | 示例 | 说明 |
 |----------|------|------|
-| 企业全称 | `北京百度网讯科技有限公司` | 最精确，直接返回备案数据 |
-| 企业简称 | `百度`、`腾讯` | 可能直接命中或需模糊查询 |
+| 企业全称 | `北京XX科技有限公司` | 最精确，直接返回备案数据 |
+| 企业简称 | `XX考试院`、`XX科技` | 可能直接命中或需模糊查询 |
 | 域名 | `baidu.com` | 按域名反查备案信息 |
 | 备案号 | `京ICP证030173号` | 按备案号反查 |
-| 片段名称 | `天津考试院` | 自动扩展为"天津市教育招生考试院" |
+| 片段名称 | `XX考试院` | 自动扩展为完整名称 |
 
 ## 查询类型
 
@@ -63,11 +62,27 @@ output/{目标名称}/
 
 ---
 
-## 核心优化 (v6.0)
+## 核心优化 (v6.1)
 
-### 1. 扩展规则可配置
+### 1. 整合org-naming-conventions命名规则
 
-编辑 `ICP_query/config.yml` 即可自定义扩展规则：
+基于组织命名规范（四段式结构）进行智能扩展：
+
+```
+[行政区划] + [字号] + [行业特点] + [组织形式]
+```
+
+示例扩展：
+
+| 用户输入 | 扩展候选 |
+|----------|----------|
+| `XX考试院` | 北京XX考试院、天津XX教育考试院、上海XX招生考试院... |
+| `XX科技` | 北京XX科技有限公司、杭州XX科技股份有限公司... |
+| `XX教育` | 北京XX教育科技有限公司、天津XX教育咨询有限公司... |
+
+### 2. 扩展规则可配置
+
+编辑 `config.yml` 即可自定义扩展规则：
 
 ```yaml
 name_expansion:
@@ -94,13 +109,13 @@ name_expansion:
       - ...
 ```
 
-### 2. 智能重试机制
+### 3. 智能重试机制
 
 - API请求失败自动重试（最多3次）
 - 被创宇盾拦截时自动等待后重试
 - 限流时自动退避
 
-### 3. 批量查询阶梯间隔
+### 4. 批量查询阶梯间隔
 
 ```yaml
 name_expansion:
@@ -177,7 +192,7 @@ name_expansion:
 ## 执行流程
 
 ```
-用户输入: "天津考试院"
+用户输入: "北京XX考试院"
 │
 ├─ 1. 精确查询（四类并查）
 │   ├─ web: 0条
@@ -188,16 +203,16 @@ name_expansion:
 └─ 2. 精确无果 → 模糊查询
     │
     ├─ 名称扩展
-    │   "天津考试院" → [
-    │     "天津市教育招生考试院",
-    │     "天津教育招生考试院",
-    │     "北京教育招生考试院",
+    │   "北京XX考试院" → [
+    │     "北京XX考试院",
+    │     "天津XX教育考试院",
+    │     "北京教育考试院",
     │     ...
     │   ]
     │
     ├─ 逐个ICP验证
-    │   "天津市教育招生考试院" → 4条 ✓
-    │   "天津教育招生考试院" → 0条
+    │   "北京XX考试院" → 4条 ✓
+    │   "天津XX教育考试院" → 0条
     │   ...
     │
     └─ 合并去重 → 输出
@@ -263,14 +278,14 @@ GET http://localhost:16181/query/{type}?search={keyword}&pageNum=1&pageSize=100
 ### Python API
 
 ```python
-from scripts.beian_query_final import query_all_types, fuzzy_query
+from scripts.beian_query import query_all, fuzzy_query
 
 # 精确查询
 results = query_all_types("清华大学", config)
 # {'web': [...], 'app': [...], 'mapp': [...], 'kapp': [...]}
 
 # 模糊查询
-results = fuzzy_query("天津考试院", config)
+results = fuzzy_query("北京XX考试院", config)
 ```
 
 ---
@@ -321,9 +336,10 @@ beian-skill/
 │   └── routes/               # API路由
 │
 ├── scripts/                   # 查询脚本
-│   ├── beian_query_final.py  # 主查询脚本(推荐)
-│   ├── beian_batch_query.py  # 批量查询脚本
-│   ├── beian_query.py       # 原版脚本
+│   ├── beian_query.py           # 主查询脚本(推荐)
+│   ├── beian_batch_query.py   # 批量查询脚本
+│   ├── rules/                  # 规则库
+│   │   └── naming.py          # 组织命名规则
 │   └── batch_targets_example.txt
 │
 └── docs/                      # 详细文档
@@ -338,7 +354,11 @@ beian-skill/
 
 ## 更新日志
 
-### v6.0 (当前版本)
+### v6.1 (当前版本)
+- **整合org-naming-conventions命名规则**，四段式结构扩展更精准
+- 基于组织命名规范自动生成候选全称
+
+### v6.0
 - 扩展规则可配置化（通过config.yml）
 - 增加智能重试机制
 - 验证所有候选不提前停止
