@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-beian-skill ICP备案查询 v2.0 (搜索引擎驱动)
+beian-skill ICP备案查询 v2.1 (搜索引擎驱动)
 
 用法:
     python3 beian_query.py "百度"

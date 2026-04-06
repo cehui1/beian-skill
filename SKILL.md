@@ -2,7 +2,7 @@
 name: beian-skill
 description: 对目标进行ICP备案查询，支持网站/APP/小程序/快应用四种类型。当用户要求"备案查询"、"查询ICP备案"、"beian"、"查备案"时触发。
 metadata:
-  version: "2.0"
+  version: "2.1"
   author: "Claw"
   tags: ["ICP", "备案", "域名", "测绘", "信息收集"]
   openclaw:
@@ -12,7 +12,7 @@ metadata:
       pip: ["aiohttp", "aiohttp-jinja2", "jinja2", "cachetools", "numpy", "Pillow", "PyYAML", "ujson", "requests", "openpyxl"]
 ---
 
-# beian-skill — ICP备案查询 v2.0
+# beian-skill — ICP备案查询 v2.1
 
 > 纯 Python 实现 · 零编译 · 全架构支持 · 开箱即用
 
